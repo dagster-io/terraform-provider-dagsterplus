@@ -6,9 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-02
+
 ### Fixed
 - `dagsterplus_user`: an invite that Dagster+ answers with an error no longer leaves the user untracked. `addUserToOrganization` can create the user and still return a `PythonError`; `Create` then failed without writing state or applying grants, and every later apply failed with "user with email … is already registered", so the user could only be recovered with `terraform import`. When the invite errors, `Create` now looks the user up by email and, if it exists, adopts it, applies the configured grants, and reports the API error as a warning. If the user does not exist, the error is reported as before. ([#53](https://github.com/dagster-io/terraform-provider-dagsterplus/pull/53))
 - `dagsterplus_user`: invite errors now include the message returned by Dagster+ (`PythonError`, `UnauthorizedError`, `UserLimitError`) instead of only the Go type name, e.g. `AddUser: unexpected result type *schema.AddUserAddUserToOrganizationPythonError`. ([#53](https://github.com/dagster-io/terraform-provider-dagsterplus/pull/53))
+
+### Changed
+- Pin third-party GitHub Actions used in CI and the release workflow to commit SHAs. The action versions are unchanged. ([#57](https://github.com/dagster-io/terraform-provider-dagsterplus/pull/57))
 
 ## [0.1.12] - 2026-11-11
 
@@ -122,7 +127,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - Full CI pipeline (build, vet, format, unit tests, module tidy, generated code check).
 - GoReleaser-based release pipeline with GPG-signed checksums.
 
-[Unreleased]: https://github.com/dagster-io/terraform-provider-dagsterplus/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/dagster-io/terraform-provider-dagsterplus/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/dagster-io/terraform-provider-dagsterplus/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/dagster-io/terraform-provider-dagsterplus/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/dagster-io/terraform-provider-dagsterplus/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/dagster-io/terraform-provider-dagsterplus/compare/v0.1.9...v0.1.10
