@@ -11,3 +11,12 @@ resource "dagsterplus_secret" "db_password" {
   secret_value   = "my-database-password"
   location_names = ["data-pipeline", "analytics"]
 }
+
+# Secret in a specific (non-prod) deployment. Without `deployment`, secrets are
+# created in the organization's prod deployment.
+resource "dagsterplus_secret" "qa_db_user" {
+  deployment            = "qa"
+  secret_name           = "DB_USER"
+  secret_value          = "qa-db-user"
+  full_deployment_scope = true
+}

@@ -373,6 +373,14 @@ resource "dagsterplus_secret" "db_password" {
   full_deployment_scope = true
 }
 
+# Secret created in the test deployment rather than the org's default (prod).
+resource "dagsterplus_secret" "deployment_scoped" {
+  deployment            = dagsterplus_deployment.test.name
+  secret_name           = "ACC_TF_DEPLOYMENT_SECRET"
+  secret_value          = "placeholder-value"
+  full_deployment_scope = true
+}
+
 # ---------------------------------------------------------------------------
 # Data sources — read back representative resources to exercise the data
 # source read path independently from the resource create path.
@@ -458,6 +466,12 @@ data "dagsterplus_organization" "org" {}
 data "dagsterplus_secret" "db_password" {
   secret_name = dagsterplus_secret.db_password.secret_name
   depends_on  = [dagsterplus_secret.db_password]
+}
+
+data "dagsterplus_secret" "deployment_scoped" {
+  deployment  = dagsterplus_secret.deployment_scoped.deployment
+  secret_name = dagsterplus_secret.deployment_scoped.secret_name
+  depends_on  = [dagsterplus_secret.deployment_scoped]
 }
 
 # List data sources — verify the list read path returns at least the resources

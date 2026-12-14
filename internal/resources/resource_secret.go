@@ -3,15 +3,18 @@ package resources
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/dagster-io/terraform-provider-dagsterplus/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -28,6 +31,7 @@ type secretResource struct {
 
 type SecretResourceModel struct {
 	ID                            types.String `tfsdk:"id"`
+	Deployment                    types.String `tfsdk:"deployment"`
 	SecretName                    types.String `tfsdk:"secret_name"`
 	SecretValue                   types.String `tfsdk:"secret_value"`
 	FullDeploymentScope           types.Bool   `tfsdk:"full_deployment_scope"`
@@ -50,6 +54,19 @@ func (r *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"deployment": schema.StringAttribute{
+				Description: "The name of the deployment the secret belongs to (e.g. `prod`, `qa`). " +
+					"If omitted, the secret is managed through the provider's default endpoint, which " +
+					"is the organization's `prod` deployment. Changing this forces a new resource.",
+				Optional: true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+				Validators: []validator.String{
+					stringvalidator.LengthAtLeast(1),
+					stringvalidator.RegexMatches(regexp.MustCompile(`^[^/]+$`), "must not contain '/'"),
 				},
 			},
 			"secret_name": schema.StringAttribute{
@@ -119,7 +136,7 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	s, err := r.client.CreateSecret(ctx, secretFromModel(ctx, plan))
+	s, err := r.client.CreateSecret(ctx, plan.Deployment.ValueString(), secretFromModel(ctx, plan))
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating secret", err.Error())
 		return
@@ -130,6 +147,7 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	state.Deployment = plan.Deployment
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -140,7 +158,7 @@ func (r *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	s, err := r.client.GetSecretByID(ctx, state.ID.ValueString())
+	s, err := r.client.GetSecretByID(ctx, state.Deployment.ValueString(), state.ID.ValueString())
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			resp.State.RemoveResource(ctx)
@@ -155,6 +173,7 @@ func (r *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	newState.Deployment = state.Deployment
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
@@ -173,7 +192,7 @@ func (r *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 	secret := secretFromModel(ctx, plan)
 	secret.ID = state.ID.ValueString()
 
-	s, err := r.client.UpdateSecret(ctx, secret)
+	s, err := r.client.UpdateSecret(ctx, state.Deployment.ValueString(), secret)
 	if err != nil {
 		resp.Diagnostics.AddError("Error updating secret", err.Error())
 		return
@@ -184,6 +203,7 @@ func (r *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	newState.Deployment = state.Deployment
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
@@ -194,7 +214,7 @@ func (r *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	if err := r.client.DeleteSecret(ctx, state.ID.ValueString()); err != nil {
+	if err := r.client.DeleteSecret(ctx, state.Deployment.ValueString(), state.ID.ValueString()); err != nil {
 		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "PythonError") {
 			return
 		}
@@ -202,8 +222,16 @@ func (r *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
+// ImportState accepts either "<secret_id>" (secret in the provider's default
+// deployment) or "<deployment>/<secret_id>".
 func (r *secretResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	s, err := r.client.GetSecretByID(ctx, req.ID)
+	deployment, secretID, err := parseSecretImportID(req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", err.Error())
+		return
+	}
+
+	s, err := r.client.GetSecretByID(ctx, deployment, secretID)
 	if err != nil {
 		resp.Diagnostics.AddError("Error importing secret", err.Error())
 		return
@@ -214,7 +242,24 @@ func (r *secretResource) ImportState(ctx context.Context, req resource.ImportSta
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if deployment != "" {
+		state.Deployment = types.StringValue(deployment)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// parseSecretImportID splits an import ID of the form "<secret_id>" or
+// "<deployment>/<secret_id>".
+func parseSecretImportID(id string) (deployment, secretID string, err error) {
+	parts := strings.Split(id, "/")
+	switch {
+	case len(parts) == 1 && parts[0] != "":
+		return "", parts[0], nil
+	case len(parts) == 2 && parts[0] != "" && parts[1] != "":
+		return parts[0], parts[1], nil
+	default:
+		return "", "", fmt.Errorf("expected \"<secret_id>\" or \"<deployment>/<secret_id>\", got %q", id)
+	}
 }
 
 func secretFromModel(ctx context.Context, m SecretResourceModel) client.Secret {

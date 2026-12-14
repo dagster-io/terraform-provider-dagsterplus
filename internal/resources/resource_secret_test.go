@@ -6,6 +6,8 @@ import (
 
 	"github.com/dagster-io/terraform-provider-dagsterplus/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -182,5 +184,59 @@ func TestSecretRoundTrip(t *testing.T) {
 	}
 	if len(s.LocationNames) != 1 || s.LocationNames[0] != "alpha" {
 		t.Errorf("LocationNames mismatch: want [alpha] got %v", s.LocationNames)
+	}
+}
+
+func TestParseSecretImportID(t *testing.T) {
+	cases := []struct {
+		id             string
+		wantDeployment string
+		wantSecretID   string
+		wantErr        bool
+	}{
+		{id: "abc123", wantDeployment: "", wantSecretID: "abc123"},
+		{id: "qa/abc123", wantDeployment: "qa", wantSecretID: "abc123"},
+		{id: "", wantErr: true},
+		{id: "qa/", wantErr: true},
+		{id: "/abc123", wantErr: true},
+		{id: "a/b/c", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			dep, sid, err := parseSecretImportID(tc.id)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q, got deployment=%q secret=%q", tc.id, dep, sid)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if dep != tc.wantDeployment || sid != tc.wantSecretID {
+				t.Errorf("got (%q, %q), want (%q, %q)", dep, sid, tc.wantDeployment, tc.wantSecretID)
+			}
+		})
+	}
+}
+
+func TestSecretResource_DeploymentSchema(t *testing.T) {
+	r := NewSecretResource().(*secretResource)
+	var resp resource.SchemaResponse
+	r.Schema(context.Background(), resource.SchemaRequest{}, &resp)
+
+	raw, ok := resp.Schema.Attributes["deployment"]
+	if !ok {
+		t.Fatal("missing 'deployment' attribute")
+	}
+	a, ok := raw.(schema.StringAttribute)
+	if !ok {
+		t.Fatalf("deployment should be StringAttribute, got %T", raw)
+	}
+	if !a.IsOptional() || a.IsRequired() || a.IsComputed() {
+		t.Error("deployment should be Optional only (not Required or Computed) so existing configs keep working")
+	}
+	if len(a.PlanModifiers) == 0 {
+		t.Error("deployment should have a RequiresReplace plan modifier")
 	}
 }

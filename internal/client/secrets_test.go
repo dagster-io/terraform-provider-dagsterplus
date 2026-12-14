@@ -47,7 +47,7 @@ func TestListSecrets_Success(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	secrets, err := newClient(srv).ListSecrets(context.Background())
+	secrets, err := newClient(srv).ListSecrets(context.Background(), "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestListSecrets_UnexpectedType(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := newClient(srv).ListSecrets(context.Background())
+	_, err := newClient(srv).ListSecrets(context.Background(), "")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -93,7 +93,7 @@ func TestCreateSecret_Success(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s, err := newClient(srv).CreateSecret(context.Background(), testSecret())
+	s, err := newClient(srv).CreateSecret(context.Background(), "", testSecret())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestCreateSecret_TooMany(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := newClient(srv).CreateSecret(context.Background(), testSecret())
+	_, err := newClient(srv).CreateSecret(context.Background(), "", testSecret())
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -128,7 +128,7 @@ func TestCreateSecret_GraphQLError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := newClient(srv).CreateSecret(context.Background(), testSecret())
+	_, err := newClient(srv).CreateSecret(context.Background(), "", testSecret())
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -151,7 +151,7 @@ func TestUpdateSecret_Success(t *testing.T) {
 
 	s := testSecret()
 	s.ID = "secret-123"
-	result, err := newClient(srv).UpdateSecret(context.Background(), s)
+	result, err := newClient(srv).UpdateSecret(context.Background(), "", s)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestDeleteSecret_Success(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := newClient(srv).DeleteSecret(context.Background(), "secret-123"); err != nil {
+	if err := newClient(srv).DeleteSecret(context.Background(), "", "secret-123"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestDeleteSecret_UnexpectedType(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := newClient(srv).DeleteSecret(context.Background(), "secret-123")
+	err := newClient(srv).DeleteSecret(context.Background(), "", "secret-123")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -207,7 +207,7 @@ func TestGetSecretByName_Found(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s, err := newClient(srv).GetSecretByName(context.Background(), "MY_SECRET")
+	s, err := newClient(srv).GetSecretByName(context.Background(), "", "MY_SECRET")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -227,11 +227,95 @@ func TestGetSecretByName_NotFound(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := newClient(srv).GetSecretByName(context.Background(), "NONEXISTENT")
+	_, err := newClient(srv).GetSecretByName(context.Background(), "", "NONEXISTENT")
 	if err == nil {
 		t.Fatal("expected error for missing secret, got nil")
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		t.Errorf("error should mention not found, got: %v", err)
+	}
+}
+
+// TestSecrets_DeploymentEndpoint verifies that every secret operation is sent
+// to the deployment-scoped endpoint when a deployment is given, and to the
+// default endpoint when it is not.
+func TestSecrets_DeploymentEndpoint(t *testing.T) {
+	cases := []struct {
+		deployment string
+		wantPath   string
+	}{
+		{deployment: "", wantPath: "/graphql"},
+		{deployment: "qa", wantPath: "/qa/graphql"},
+	}
+	for _, tc := range cases {
+		t.Run("deployment="+tc.deployment, func(t *testing.T) {
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				b := parseBody(t, r)
+				switch {
+				case strings.Contains(b.Query, "ListSecrets"):
+					gqlOK(w, map[string]any{
+						"secretsOrError": map[string]any{
+							"__typename": "Secrets",
+							"secrets":    []any{mockSecretResponse()},
+						},
+					})
+				case strings.Contains(b.Query, "CreateSecret"):
+					gqlOK(w, map[string]any{
+						"createSecret": map[string]any{
+							"__typename": "CreateOrUpdateSecretSuccess",
+							"secret":     mockSecretResponse(),
+						},
+					})
+				case strings.Contains(b.Query, "UpdateSecret"):
+					gqlOK(w, map[string]any{
+						"updateSecret": map[string]any{
+							"__typename": "CreateOrUpdateSecretSuccess",
+							"secret":     mockSecretResponse(),
+						},
+					})
+				case strings.Contains(b.Query, "DeleteSecret"):
+					gqlOK(w, map[string]any{
+						"deleteSecret": map[string]any{
+							"__typename": "DeleteSecretSuccess",
+							"secretId":   "secret-123",
+						},
+					})
+				default:
+					t.Errorf("unexpected query: %s", b.Query)
+				}
+			}))
+			defer srv.Close()
+
+			c := newClient(srv)
+			ctx := context.Background()
+			s := testSecret()
+			if _, err := c.CreateSecret(ctx, tc.deployment, s); err != nil {
+				t.Fatalf("CreateSecret: %v", err)
+			}
+			s.ID = "secret-123"
+			if _, err := c.UpdateSecret(ctx, tc.deployment, s); err != nil {
+				t.Fatalf("UpdateSecret: %v", err)
+			}
+			if _, err := c.GetSecretByID(ctx, tc.deployment, "secret-123"); err != nil {
+				t.Fatalf("GetSecretByID: %v", err)
+			}
+			if _, err := c.GetSecretByName(ctx, tc.deployment, "MY_SECRET"); err != nil {
+				t.Fatalf("GetSecretByName: %v", err)
+			}
+			if err := c.DeleteSecret(ctx, tc.deployment, "secret-123"); err != nil {
+				t.Fatalf("DeleteSecret: %v", err)
+			}
+
+			if len(paths) != 5 {
+				t.Fatalf("got %d requests, want 5", len(paths))
+			}
+			for i, p := range paths {
+				if p != tc.wantPath {
+					t.Errorf("request %d path = %q, want %q", i, p, tc.wantPath)
+				}
+			}
+		})
 	}
 }
