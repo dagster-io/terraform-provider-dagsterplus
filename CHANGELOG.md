@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ## [Unreleased]
 
+### Added
+- `dagsterplus_secret`: new optional `deployment` attribute that selects which deployment the secret is created in. Previously every secret was created in the organization's `prod` deployment, whatever the scope settings said, unless you set up a separate provider block per deployment with `base_url`. Changing `deployment` destroys the secret and creates it in the new deployment. Existing configurations without `deployment` are unaffected. **Migrating from a per-deployment provider:** if you manage secrets in a non-prod deployment through a provider block whose `base_url` points at that deployment, adding `deployment` to those secrets makes Terraform plan to destroy and recreate them. To avoid that, remove each secret from state and import it with the new ID format: note the secret's `id` from `terraform state show dagsterplus_secret.<name>`, run `terraform state rm dagsterplus_secret.<name>`, set `deployment` (and switch the resource to your org-level provider), then run `terraform import dagsterplus_secret.<name> <deployment>/<secret_id>`. The next `terraform plan` should show no changes. ([#24](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/24))
+- `dagsterplus_secret`: import accepts `<deployment>/<secret_id>` for secrets outside the default deployment. The existing `<secret_id>` format still works. ([#24](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/24))
+- `dagsterplus_secret` data source: new optional `deployment` attribute to look up a secret in a specific deployment. ([#24](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/24))
+
 ## [0.1.13] - 2026-12-02
 
 ### Fixed

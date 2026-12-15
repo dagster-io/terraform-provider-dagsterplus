@@ -26,6 +26,19 @@ func TestSecretDataSource_Schema(t *testing.T) {
 		t.Error("secret_name should be Required")
 	}
 
+	// "deployment" is an optional lookup key
+	depAttrRaw, ok := resp.Schema.Attributes["deployment"]
+	if !ok {
+		t.Fatal("missing 'deployment' attribute")
+	}
+	depAttr, ok := depAttrRaw.(dsschema.StringAttribute)
+	if !ok {
+		t.Fatalf("deployment should be StringAttribute, got %T", depAttrRaw)
+	}
+	if !depAttr.IsOptional() || depAttr.IsRequired() {
+		t.Error("deployment should be Optional")
+	}
+
 	// "secret_value" must be Computed and Sensitive
 	svAttrRaw, ok := resp.Schema.Attributes["secret_value"]
 	if !ok {

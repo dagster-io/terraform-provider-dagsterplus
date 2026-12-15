@@ -48,6 +48,98 @@ func TestAccSecretResource_basic(t *testing.T) {
 	})
 }
 
+// TestAccSecretResource_deployment verifies that a secret with `deployment` set
+// is created in that deployment (not in the provider's default deployment),
+// can be read back through the data source, and imports with the
+// "<deployment>/<secret_id>" ID format.
+func TestAccSecretResource_deployment(t *testing.T) {
+	rName := "ACC_TF_" + strings.ToUpper(acctest.RandStringFromCharSet(10, acctest.CharSetAlpha))
+	deployment := testAccDeployment2()
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheck(t)
+			testAccDeployment2PreCheck(t)
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: resource.ComposeAggregateTestCheckFunc(
+			testAccCheckSecretDestroyedIn(deployment, rName),
+			testAccCheckSecretDestroyedIn("", rName),
+		),
+		Steps: []resource.TestStep{
+			{
+				Config: providerConfig() + testAccSecretDeploymentConfig(deployment, rName, "initial-value"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("dagsterplus_secret.test", "deployment", deployment),
+					resource.TestCheckResourceAttr("dagsterplus_secret.test", "secret_name", rName),
+					resource.TestCheckResourceAttrSet("dagsterplus_secret.test", "id"),
+					resource.TestCheckResourceAttrPair("data.dagsterplus_secret.test", "id", "dagsterplus_secret.test", "id"),
+					resource.TestCheckResourceAttr("data.dagsterplus_secret.test", "secret_value", "initial-value"),
+					testAccCheckSecretExistsIn(deployment, rName, true),
+					testAccCheckSecretExistsIn("", rName, false),
+				),
+			},
+			{
+				Config: providerConfig() + testAccSecretDeploymentConfig(deployment, rName, "updated-value"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("dagsterplus_secret.test", "secret_value", "updated-value"),
+				),
+			},
+			{
+				ResourceName:      "dagsterplus_secret.test",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(s *terraform.State) (string, error) {
+					rs, ok := s.RootModule().Resources["dagsterplus_secret.test"]
+					if !ok {
+						return "", fmt.Errorf("resource not found: dagsterplus_secret.test")
+					}
+					return deployment + "/" + rs.Primary.ID, nil
+				},
+			},
+		},
+	})
+}
+
+func testAccSecretDeploymentConfig(deployment, name, value string) string {
+	return fmt.Sprintf(`
+resource "dagsterplus_secret" "test" {
+  deployment            = %q
+  secret_name           = %q
+  secret_value          = %q
+  full_deployment_scope = true
+}
+
+data "dagsterplus_secret" "test" {
+  deployment  = dagsterplus_secret.test.deployment
+  secret_name = dagsterplus_secret.test.secret_name
+}
+`, deployment, name, value)
+}
+
+func testAccCheckSecretExistsIn(deployment, name string, want bool) resource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		c := client.New(
+			os.Getenv("DAGSTER_CLOUD_ORGANIZATION"),
+			os.Getenv("DAGSTER_CLOUD_API_TOKEN"),
+			"",
+		)
+		_, err := c.GetSecretByName(context.Background(), deployment, name)
+		found := err == nil
+		if err != nil && !strings.Contains(err.Error(), "not found") {
+			return fmt.Errorf("looking up secret %q in deployment %q: %w", name, deployment, err)
+		}
+		if found != want {
+			return fmt.Errorf("secret %q in deployment %q: found=%t, want %t", name, deployment, found, want)
+		}
+		return nil
+	}
+}
+
+func testAccCheckSecretDestroyedIn(deployment, name string) resource.TestCheckFunc {
+	return testAccCheckSecretExistsIn(deployment, name, false)
+}
+
 // TestAccSecretResource_disappears verifies Terraform detects drift when the secret is
 // deleted outside of Terraform.
 func TestAccSecretResource_disappears(t *testing.T) {
@@ -81,7 +173,7 @@ func testAccSecretDisappears(resourceName string) resource.TestCheckFunc {
 			os.Getenv("DAGSTER_CLOUD_API_TOKEN"),
 			"",
 		)
-		return c.DeleteSecret(context.Background(), rs.Primary.ID)
+		return c.DeleteSecret(context.Background(), rs.Primary.Attributes["deployment"], rs.Primary.ID)
 	}
 }
 
@@ -102,7 +194,7 @@ func testAccCheckSecretDestroyed(name string) resource.TestCheckFunc {
 			os.Getenv("DAGSTER_CLOUD_API_TOKEN"),
 			"",
 		)
-		secrets, err := c.ListSecrets(context.Background())
+		secrets, err := c.ListSecrets(context.Background(), "")
 		if err != nil {
 			return fmt.Errorf("listing secrets: %w", err)
 		}

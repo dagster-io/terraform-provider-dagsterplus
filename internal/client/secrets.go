@@ -19,12 +19,13 @@ type Secret struct {
 	LocationNames                 []string
 }
 
-// CreateSecret creates a new secret in the organization.
-func (c *Client) CreateSecret(ctx context.Context, s Secret) (*Secret, error) {
+// CreateSecret creates a new secret in the given deployment. Pass deployment=""
+// to use the provider's default endpoint (the organization's prod deployment).
+func (c *Client) CreateSecret(ctx context.Context, deployment string, s Secret) (*Secret, error) {
 	locationNames := make([]string, len(s.LocationNames))
 	copy(locationNames, s.LocationNames)
 
-	resp, err := schema.CreateSecret(ctx, c.gqlClient(""),
+	resp, err := schema.CreateSecret(ctx, c.gqlClient(deployment),
 		s.SecretName, s.SecretValue,
 		s.FullDeploymentScope, s.AllBranchDeploymentsScope,
 		s.SpecificBranchDeploymentScope, s.LocalDeploymentScope,
@@ -51,12 +52,12 @@ func (c *Client) CreateSecret(ctx context.Context, s Secret) (*Secret, error) {
 	}
 }
 
-// UpdateSecret updates an existing secret.
-func (c *Client) UpdateSecret(ctx context.Context, s Secret) (*Secret, error) {
+// UpdateSecret updates an existing secret in the given deployment.
+func (c *Client) UpdateSecret(ctx context.Context, deployment string, s Secret) (*Secret, error) {
 	locationNames := make([]string, len(s.LocationNames))
 	copy(locationNames, s.LocationNames)
 
-	resp, err := schema.UpdateSecret(ctx, c.gqlClient(""),
+	resp, err := schema.UpdateSecret(ctx, c.gqlClient(deployment),
 		s.ID, s.SecretName, s.SecretValue,
 		s.FullDeploymentScope, s.AllBranchDeploymentsScope,
 		s.SpecificBranchDeploymentScope, s.LocalDeploymentScope,
@@ -81,9 +82,9 @@ func (c *Client) UpdateSecret(ctx context.Context, s Secret) (*Secret, error) {
 	}
 }
 
-// DeleteSecret deletes a secret by ID.
-func (c *Client) DeleteSecret(ctx context.Context, secretID string) error {
-	resp, err := schema.DeleteSecret(ctx, c.gqlClient(""), secretID)
+// DeleteSecret deletes a secret by ID from the given deployment.
+func (c *Client) DeleteSecret(ctx context.Context, deployment, secretID string) error {
+	resp, err := schema.DeleteSecret(ctx, c.gqlClient(deployment), secretID)
 	if err != nil {
 		return fmt.Errorf("DeleteSecret: %w", err)
 	}
@@ -96,9 +97,9 @@ func (c *Client) DeleteSecret(ctx context.Context, secretID string) error {
 	}
 }
 
-// GetSecretByID retrieves a secret by its ID.
-func (c *Client) GetSecretByID(ctx context.Context, secretID string) (*Secret, error) {
-	secrets, err := c.ListSecrets(ctx)
+// GetSecretByID retrieves a secret by its ID from the given deployment.
+func (c *Client) GetSecretByID(ctx context.Context, deployment, secretID string) (*Secret, error) {
+	secrets, err := c.ListSecrets(ctx, deployment)
 	if err != nil {
 		return nil, err
 	}
@@ -110,9 +111,9 @@ func (c *Client) GetSecretByID(ctx context.Context, secretID string) (*Secret, e
 	return nil, fmt.Errorf("GetSecretByID: secret %q not found", secretID)
 }
 
-// GetSecretByName retrieves a secret by its name.
-func (c *Client) GetSecretByName(ctx context.Context, name string) (*Secret, error) {
-	resp, err := schema.ListSecrets(ctx, c.gqlClient(""), name)
+// GetSecretByName retrieves a secret by its name from the given deployment.
+func (c *Client) GetSecretByName(ctx context.Context, deployment, name string) (*Secret, error) {
+	resp, err := schema.ListSecrets(ctx, c.gqlClient(deployment), name)
 	if err != nil {
 		return nil, fmt.Errorf("GetSecretByName: %w", err)
 	}
@@ -133,9 +134,9 @@ func (c *Client) GetSecretByName(ctx context.Context, name string) (*Secret, err
 	}
 }
 
-// ListSecrets returns all secrets in the organization.
-func (c *Client) ListSecrets(ctx context.Context) ([]Secret, error) {
-	resp, err := schema.ListSecrets(ctx, c.gqlClient(""), "")
+// ListSecrets returns all secrets in the given deployment.
+func (c *Client) ListSecrets(ctx context.Context, deployment string) ([]Secret, error) {
+	resp, err := schema.ListSecrets(ctx, c.gqlClient(deployment), "")
 	if err != nil {
 		return nil, fmt.Errorf("ListSecrets: %w", err)
 	}

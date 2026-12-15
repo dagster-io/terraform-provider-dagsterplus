@@ -23,6 +23,7 @@ type secretDataSource struct {
 
 type secretDataSourceModel struct {
 	ID                            types.String `tfsdk:"id"`
+	Deployment                    types.String `tfsdk:"deployment"`
 	SecretName                    types.String `tfsdk:"secret_name"`
 	SecretValue                   types.String `tfsdk:"secret_value"`
 	FullDeploymentScope           types.Bool   `tfsdk:"full_deployment_scope"`
@@ -43,6 +44,11 @@ func (d *secretDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 			"id": schema.StringAttribute{
 				Description: "The secret ID assigned by Dagster+.",
 				Computed:    true,
+			},
+			"deployment": schema.StringAttribute{
+				Description: "The name of the deployment to look up the secret in (e.g. `prod`, `qa`). " +
+					"If omitted, the provider's default endpoint is used, which is the organization's `prod` deployment.",
+				Optional: true,
 			},
 			"secret_name": schema.StringAttribute{
 				Description: "The name of the secret to look up.",
@@ -100,7 +106,7 @@ func (d *secretDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		return
 	}
 
-	s, err := d.client.GetSecretByName(ctx, config.SecretName.ValueString())
+	s, err := d.client.GetSecretByName(ctx, config.Deployment.ValueString(), config.SecretName.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading secret", err.Error())
 		return
@@ -115,6 +121,7 @@ func (d *secretDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	// Map to data source model
 	dsModel := secretDataSourceModel{
 		ID:                            state.ID,
+		Deployment:                    config.Deployment,
 		SecretName:                    state.SecretName,
 		SecretValue:                   state.SecretValue,
 		FullDeploymentScope:           state.FullDeploymentScope,
