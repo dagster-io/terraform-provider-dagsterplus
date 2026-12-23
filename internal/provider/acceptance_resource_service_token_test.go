@@ -37,10 +37,16 @@ func TestAccServiceTokenResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr("dagsterplus_service_token.test", "description", "updated token description"),
 				),
 			},
-			// Import — token value is write-only and cannot be recovered via API.
-			// service_user_id is Required in the schema but not returned by the API,
-			// so importing this resource will leave service_user_id empty (causing
-			// a perpetual diff unless the user sets it in config after import).
+			// Import by <service_user_id>/<token_id>. Only the token value is
+			// unrecoverable.
+			{
+				ResourceName:            "dagsterplus_service_token.test",
+				ImportState:             true,
+				ImportStateIdFunc:       testAccTokenImportID("dagsterplus_service_token.test", "service_user_id"),
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"token"},
+			},
+			// Import by token ID alone leaves the parent and description empty.
 			{
 				ResourceName:            "dagsterplus_service_token.test",
 				ImportState:             true,
@@ -49,6 +55,17 @@ func TestAccServiceTokenResource_basic(t *testing.T) {
 			},
 		},
 	})
+}
+
+// testAccTokenImportID builds a "<parent_id>/<token_id>" import ID from state.
+func testAccTokenImportID(resourceName, parentAttr string) resource.ImportStateIdFunc {
+	return func(s *terraform.State) (string, error) {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return "", fmt.Errorf("resource not found: %s", resourceName)
+		}
+		return rs.Primary.Attributes[parentAttr] + "/" + rs.Primary.ID, nil
+	}
 }
 
 func testAccServiceTokenConfig(ownerName, description string) string {
