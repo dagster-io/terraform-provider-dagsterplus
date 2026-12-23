@@ -20,3 +20,18 @@ resource "dagsterplus_secret" "qa_db_user" {
   secret_value          = "qa-db-user"
   full_deployment_scope = true
 }
+
+# Write-only value: never stored in Terraform plan or state. Requires Terraform
+# 1.11 or later. Change secret_value_wo_version to send a new value.
+variable "warehouse_password" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+resource "dagsterplus_secret" "warehouse_password" {
+  secret_name             = "WAREHOUSE_PASSWORD"
+  secret_value_wo         = var.warehouse_password
+  secret_value_wo_version = 1
+  full_deployment_scope   = true
+}
