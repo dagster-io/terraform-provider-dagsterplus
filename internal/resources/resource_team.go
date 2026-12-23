@@ -176,7 +176,9 @@ func (r *teamResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				},
 			},
 			"member": schema.ListNestedBlock{
-				Description: "A user who is a member of this team. One block per user.",
+				Description: "A user who is a member of this team. One block per user. " +
+					"When any are declared, they must list every member: users added outside these blocks are planned for removal. " +
+					"Do not combine with dagsterplus_team_membership for the same team.",
 				NestedObject: schema.NestedBlockObject{
 					Attributes: map[string]schema.Attribute{
 						"user_id": schema.StringAttribute{
@@ -384,8 +386,16 @@ func (r *teamResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		})
 	}
 
-	// Preserve members from prior state — the API query shape is not yet verified.
-	// Members will be reconciled on Update if the config changes.
+	// Only refresh members if they are already in state (declared in config), so
+	// teams managed through dagsterplus_team_membership see no drift here.
+	if len(state.Members) > 0 {
+		userIDs, err := r.client.ListTeamMembers(ctx, state.ID.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddError("Error reading team members", err.Error())
+			return
+		}
+		state.Members = refreshMembers(state.Members, userIDs)
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -585,6 +595,12 @@ func (r *teamResource) ImportState(ctx context.Context, req resource.ImportState
 		return
 	}
 
+	userIDs, err := r.client.ListTeamMembers(ctx, team.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading team members", err.Error())
+		return
+	}
+
 	state := teamResourceModel{
 		ID:                        types.StringValue(team.ID),
 		Name:                      types.StringValue(team.Name),
@@ -592,7 +608,7 @@ func (r *teamResource) ImportState(ctx context.Context, req resource.ImportState
 		AllBranchDeploymentsGrant: []orgGrantModel{},
 		DeploymentGrant:           []deploymentGrantModel{},
 		BranchDeploymentsGrant:    []branchDeploymentsGrantModel{},
-		Members:                   []memberModel{},
+		Members:                   refreshMembers(nil, userIDs),
 	}
 
 	if grant, err := r.client.GetTeamGrant(ctx, team.ID, "organization", 0); err == nil {
@@ -634,6 +650,29 @@ func (r *teamResource) ImportState(ctx context.Context, req resource.ImportState
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// refreshMembers updates prior members to match the team's actual user IDs.
+// member is a list block, so the prior order is kept to avoid a diff when the
+// API order differs; users not in prior are appended in the order given.
+func refreshMembers(prior []memberModel, userIDs []string) []memberModel {
+	remaining := make(map[string]bool, len(userIDs))
+	for _, id := range userIDs {
+		remaining[id] = true
+	}
+	members := make([]memberModel, 0, len(userIDs))
+	for _, m := range prior {
+		if id := m.UserID.ValueString(); remaining[id] {
+			members = append(members, m)
+			delete(remaining, id)
+		}
+	}
+	for _, id := range userIDs {
+		if remaining[id] {
+			members = append(members, memberModel{UserID: types.StringValue(id)})
+		}
+	}
+	return members
 }
 
 func grantToOrgModel(g *client.TeamGrant) orgGrantModel {

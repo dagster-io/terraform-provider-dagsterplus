@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 ### Changed
 - Acceptance test runs in CI now wait for each other instead of running at the same time, since they share one Dagster+ organization and could make each other fail.
 
+### Fixed
+- `dagsterplus_team`: `member` blocks now reflect the team's actual membership. Members added or removed outside Terraform show up as drift when `member` blocks are declared, and `terraform import` reads existing members into state. **On upgrade:** membership changes made outside Terraform will appear in the plan, and applying undoes them, so review the first plan. Teams without `member` blocks are unaffected on refresh. If you import a team whose members are managed with `dagsterplus_team_membership`, add `lifecycle { ignore_changes = [member] }` to the team; otherwise its members are planned for removal. ([#63](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/63))
+- `dagsterplus_team`, `dagsterplus_team_membership`: an error returned by Dagster+ when adding a member, such as reaching the user limit, is now reported instead of being ignored. ([#63](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/63))
+
 ## [0.1.13] - 2026-12-02
 
 ### Fixed

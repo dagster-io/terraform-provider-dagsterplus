@@ -161,3 +161,42 @@ func TestIsUserInTeam_TeamNotInResponse(t *testing.T) {
 		t.Error("expected false for team not in response, got true")
 	}
 }
+
+func TestAddUserToTeam_ErrorResult(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gqlOK(w, map[string]any{
+			"addMemberToTeam": map[string]any{"__typename": "UserLimitError", "message": "user limit reached"},
+		})
+	}))
+	defer srv.Close()
+
+	err := newClient(srv).AddUserToTeam(context.Background(), "team-abc", "42")
+	if err == nil || !strings.Contains(err.Error(), "user limit reached") {
+		t.Errorf("err = %v, want it to carry the API message", err)
+	}
+}
+
+func TestListTeamMembers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gqlOK(w, map[string]any{
+			"teamPermissions": []any{
+				map[string]any{"team": map[string]any{"id": "other", "members": []any{map[string]any{"userId": 1}}}},
+				map[string]any{"team": map[string]any{"id": "team-abc", "members": []any{
+					map[string]any{"userId": 100}, map[string]any{"userId": 9},
+				}}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	ids, err := newClient(srv).ListTeamMembers(context.Background(), "team-abc")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Join(ids, ",") != "9,100" {
+		t.Errorf("ids = %v, want [9 100]", ids)
+	}
+	if _, err := newClient(srv).ListTeamMembers(context.Background(), "missing"); err == nil {
+		t.Error("expected an error for an unknown team")
+	}
+}

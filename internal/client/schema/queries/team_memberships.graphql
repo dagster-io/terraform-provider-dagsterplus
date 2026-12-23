@@ -12,6 +12,15 @@ query ListTeamMembers {
 mutation AddMemberToTeam($teamId: String!, $memberId: Int!) {
   addMemberToTeam(teamId: $teamId, memberId: $memberId) {
     __typename
+    ... on PythonError {
+      message
+    }
+    ... on UnauthorizedError {
+      message
+    }
+    ... on UserLimitError {
+      message
+    }
   }
 }
 

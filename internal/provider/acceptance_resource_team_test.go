@@ -148,6 +148,69 @@ resource "dagsterplus_team" "test" {
 	})
 }
 
+// TestAccTeamResource_members verifies that members are imported, and that a
+// member removed outside Terraform is detected. The member is the user who owns
+// the API token, found through a throwaway user token.
+func TestAccTeamResource_members(t *testing.T) {
+	rName := "acc-tf-" + acctest.RandStringFromCharSet(10, acctest.CharSetAlpha)
+	config := providerConfig() + fmt.Sprintf(`
+resource "dagsterplus_user_token" "helper" {
+  name = %[1]q
+}
+
+resource "dagsterplus_team" "test" {
+  name = %[1]q
+
+  member {
+    user_id = dagsterplus_user_token.helper.user_id
+  }
+}
+`, rName)
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckTeamDestroyedByName(rName),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check:  resource.TestCheckResourceAttr("dagsterplus_team.test", "member.#", "1"),
+			},
+			{
+				ResourceName:      "dagsterplus_team.test",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			// Remove the member outside Terraform: the next plan must add it back.
+			{
+				Config:             config,
+				Check:              testAccRemoveTeamMember("dagsterplus_team.test"),
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: config,
+				Check:  resource.TestCheckResourceAttr("dagsterplus_team.test", "member.#", "1"),
+			},
+		},
+	})
+}
+
+// testAccRemoveTeamMember removes the team's first member during a Check step.
+func testAccRemoveTeamMember(resourceName string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource not found: %s", resourceName)
+		}
+		c := client.New(
+			os.Getenv("DAGSTER_CLOUD_ORGANIZATION"),
+			os.Getenv("DAGSTER_CLOUD_API_TOKEN"),
+			"",
+		)
+		return c.RemoveUserFromTeam(context.Background(), rs.Primary.ID, rs.Primary.Attributes["member.0.user_id"])
+	}
+}
+
 // TestAccTeamResource_disappears verifies Terraform detects drift when the team is
 // deleted outside of Terraform.
 func TestAccTeamResource_disappears(t *testing.T) {

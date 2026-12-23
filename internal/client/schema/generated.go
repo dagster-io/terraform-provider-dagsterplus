@@ -124,26 +124,38 @@ func (v *AddMemberToTeamAddMemberToTeamAddMemberToTeamSuccess) GetTypename() str
 // AddMemberToTeamAddMemberToTeamPythonError includes the requested fields of the GraphQL type PythonError.
 type AddMemberToTeamAddMemberToTeamPythonError struct {
 	Typename string `json:"__typename"`
+	Message  string `json:"message"`
 }
 
 // GetTypename returns AddMemberToTeamAddMemberToTeamPythonError.Typename, and is useful for accessing the field via an interface.
 func (v *AddMemberToTeamAddMemberToTeamPythonError) GetTypename() string { return v.Typename }
 
+// GetMessage returns AddMemberToTeamAddMemberToTeamPythonError.Message, and is useful for accessing the field via an interface.
+func (v *AddMemberToTeamAddMemberToTeamPythonError) GetMessage() string { return v.Message }
+
 // AddMemberToTeamAddMemberToTeamUnauthorizedError includes the requested fields of the GraphQL type UnauthorizedError.
 type AddMemberToTeamAddMemberToTeamUnauthorizedError struct {
 	Typename string `json:"__typename"`
+	Message  string `json:"message"`
 }
 
 // GetTypename returns AddMemberToTeamAddMemberToTeamUnauthorizedError.Typename, and is useful for accessing the field via an interface.
 func (v *AddMemberToTeamAddMemberToTeamUnauthorizedError) GetTypename() string { return v.Typename }
 
+// GetMessage returns AddMemberToTeamAddMemberToTeamUnauthorizedError.Message, and is useful for accessing the field via an interface.
+func (v *AddMemberToTeamAddMemberToTeamUnauthorizedError) GetMessage() string { return v.Message }
+
 // AddMemberToTeamAddMemberToTeamUserLimitError includes the requested fields of the GraphQL type UserLimitError.
 type AddMemberToTeamAddMemberToTeamUserLimitError struct {
 	Typename string `json:"__typename"`
+	Message  string `json:"message"`
 }
 
 // GetTypename returns AddMemberToTeamAddMemberToTeamUserLimitError.Typename, and is useful for accessing the field via an interface.
 func (v *AddMemberToTeamAddMemberToTeamUserLimitError) GetTypename() string { return v.Typename }
+
+// GetMessage returns AddMemberToTeamAddMemberToTeamUserLimitError.Message, and is useful for accessing the field via an interface.
+func (v *AddMemberToTeamAddMemberToTeamUserLimitError) GetMessage() string { return v.Message }
 
 // AddMemberToTeamResponse is returned by AddMemberToTeam on success.
 type AddMemberToTeamResponse struct {
@@ -20338,6 +20350,15 @@ const AddMemberToTeam_Operation = `
 mutation AddMemberToTeam ($teamId: String!, $memberId: Int!) {
 	addMemberToTeam(teamId: $teamId, memberId: $memberId) {
 		__typename
+		... on PythonError {
+			message
+		}
+		... on UnauthorizedError {
+			message
+		}
+		... on UserLimitError {
+			message
+		}
 	}
 }
 `

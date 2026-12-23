@@ -49,7 +49,7 @@ resource "dagsterplus_team" "analysts" {
 - `all_branch_deployments_grant` (Block List) Permission grant for all branch deployments. At most one block is allowed. (see [below for nested schema](#nestedblock--all_branch_deployments_grant))
 - `branch_deployments_grant` (Block List) Permission grant for all branch deployments of a specific parent (full) deployment. One block per parent deployment. (see [below for nested schema](#nestedblock--branch_deployments_grant))
 - `deployment_grant` (Block List) Deployment-level permission grant for the team. One block per deployment. (see [below for nested schema](#nestedblock--deployment_grant))
-- `member` (Block List) A user who is a member of this team. One block per user. (see [below for nested schema](#nestedblock--member))
+- `member` (Block List) A user who is a member of this team. One block per user. When any are declared, they must list every member: users added outside these blocks are planned for removal. Do not combine with dagsterplus_team_membership for the same team. (see [below for nested schema](#nestedblock--member))
 - `organization_grant` (Block List) Organization-level permission grant for the team. At most one block is allowed. (see [below for nested schema](#nestedblock--organization_grant))
 
 ### Read-Only
@@ -117,4 +117,12 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 # Teams are imported using the team ID assigned by Dagster+.
 # The team ID can be found in the Dagster+ UI or via the API.
 terraform import dagsterplus_team.example <team_id>
+
+# Existing members are imported too, in ascending order of user ID. Declare them
+# as member blocks in the same order; members missing from config are planned
+# for removal. If you manage members with dagsterplus_team_membership instead,
+# keep them out of the plan with:
+#   lifecycle {
+#     ignore_changes = [member]
+#   }
 ```
