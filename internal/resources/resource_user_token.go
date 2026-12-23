@@ -117,7 +117,7 @@ func (r *userTokenResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
-	// user_id is not stored after import (the API cannot recover it).
+	// user_id is empty when the token was imported by token ID alone.
 	// Skip the lookup so the resource remains in state for the user to manually fix.
 	if state.UserID.ValueString() == "" {
 		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
@@ -162,13 +162,35 @@ func (r *userTokenResource) Delete(ctx context.Context, req resource.DeleteReque
 }
 
 func (r *userTokenResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	// Token value and user_id are irrecoverable after creation.
-	// Name may not be resolvable if the list API is unavailable.
+	userID, tokenID, err := parseTokenImportID(req.ID, "user_id")
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", err.Error())
+		return
+	}
+
+	// The token value is irrecoverable after creation.
 	state := userTokenResourceModel{
-		ID:     types.StringValue(req.ID),
-		UserID: types.StringValue(""),
+		ID:     types.StringValue(tokenID),
+		UserID: types.StringValue(userID),
 		Name:   types.StringValue(""),
 		Token:  types.StringValue(""),
+	}
+
+	if userID == "" {
+		// The API can only look up a token through its user.
+		resp.Diagnostics.AddWarning(
+			"User token imported without its user",
+			"Importing by token ID alone leaves user_id and name empty, so the next plan will replace the token, "+
+				"and Terraform cannot revoke it. To avoid this, remove the resource from state and import it again as "+
+				"\"<user_id>/<token_id>\".",
+		)
+	} else {
+		tok, err := r.client.GetUserToken(ctx, tokenID, userID)
+		if err != nil {
+			resp.Diagnostics.AddError("Error importing user token", err.Error())
+			return
+		}
+		state.Name = types.StringValue(tok.Name)
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)

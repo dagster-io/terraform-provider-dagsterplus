@@ -116,7 +116,7 @@ func (r *serviceTokenResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 
-	// service_user_id is not stored after import (the API cannot recover it).
+	// service_user_id is empty when the token was imported by token ID alone.
 	// Skip the lookup so the resource remains in state for the user to manually fix.
 	if state.ServiceUserID.ValueString() == "" {
 		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
@@ -180,13 +180,36 @@ func (r *serviceTokenResource) Delete(ctx context.Context, req resource.DeleteRe
 }
 
 func (r *serviceTokenResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	// Token value is irrecoverable after creation.
-	// Service user ID must be supplied by the user after import.
+	serviceUserID, tokenID, err := parseTokenImportID(req.ID, "service_user_id")
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", err.Error())
+		return
+	}
+
+	// The token value is irrecoverable after creation.
 	state := serviceTokenResourceModel{
-		ID:            types.StringValue(req.ID),
-		ServiceUserID: types.StringValue(""),
+		ID:            types.StringValue(tokenID),
+		ServiceUserID: types.StringValue(serviceUserID),
 		Description:   types.StringValue(""),
 		Token:         types.StringValue(""),
 	}
+
+	if serviceUserID == "" {
+		// The API can only look up a token through its service user.
+		resp.Diagnostics.AddWarning(
+			"Service token imported without its service user",
+			"Importing by token ID alone leaves service_user_id empty, so the next plan will replace the token, "+
+				"which revokes it. To avoid this, remove the resource from state and import it again as "+
+				"\"<service_user_id>/<token_id>\".",
+		)
+	} else {
+		tok, err := r.client.GetServiceToken(ctx, serviceUserID, tokenID)
+		if err != nil {
+			resp.Diagnostics.AddError("Error importing service token", err.Error())
+			return
+		}
+		state.Description = types.StringValue(tok.Description)
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }

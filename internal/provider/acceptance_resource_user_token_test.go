@@ -28,7 +28,15 @@ func TestAccUserTokenResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttrSet("dagsterplus_user_token.test", "token"),
 				),
 			},
-			// Import by token ID (token, name, user_id not recoverable via API)
+			// Import by <user_id>/<token_id>. Only the token value is unrecoverable.
+			{
+				ResourceName:            "dagsterplus_user_token.test",
+				ImportState:             true,
+				ImportStateIdFunc:       testAccTokenImportID("dagsterplus_user_token.test", "user_id"),
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"token"},
+			},
+			// Import by token ID alone leaves name and user_id empty.
 			{
 				ResourceName:            "dagsterplus_user_token.test",
 				ImportState:             true,

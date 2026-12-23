@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 ### Changed
 - Acceptance test runs in CI now wait for each other instead of running at the same time, since they share one Dagster+ organization and could make each other fail.
 
+### Fixed
+- `dagsterplus_service_token`, `dagsterplus_user_token`: importing a token no longer leads to it being replaced. Import now accepts `<service_user_id>/<token_id>` and `<user_id>/<token_id>`, looks the token up, and fills in `service_user_id` and `description`, or `user_id` and `name`. An unknown token or parent ID is reported as an error. The existing `<token_id>` format still works but now emits a warning, because it leaves those attributes empty and the next plan replaces the token. If you already imported a token that way, run `terraform state rm` on it and import it again with the new format. The token value itself is still not recoverable after import. ([#62](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/62))
+
 ## [0.1.13] - 2026-12-02
 
 ### Fixed

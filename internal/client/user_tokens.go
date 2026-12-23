@@ -78,7 +78,7 @@ func (c *Client) GetUserToken(ctx context.Context, id, userID string) (*UserToke
 			return &tokens[i], nil
 		}
 	}
-	return nil, fmt.Errorf("GetUserToken: token %q not found", id)
+	return nil, fmt.Errorf("GetUserToken: token %q not found for user %q", id, userID)
 }
 
 // DeleteUserToken revokes a user token by ID.
