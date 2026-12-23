@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - `dagsterplus_secret`: import accepts `<deployment>/<secret_id>` for secrets outside the default deployment. The existing `<secret_id>` format still works. ([#24](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/24))
 - `dagsterplus_secret` data source: new optional `deployment` attribute to look up a secret in a specific deployment. ([#24](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/24))
 
+### Changed
+- Acceptance test runs in CI now wait for each other instead of running at the same time, since they share one Dagster+ organization and could make each other fail.
+
 ## [0.1.13] - 2026-12-02
 
 ### Fixed
