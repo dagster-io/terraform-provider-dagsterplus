@@ -10,6 +10,14 @@ on:
       - "internal/**"
       - ".github/**"
 
+# All runs share one Dagster+ organization, and some tests change org-wide
+# settings or use fixed names, so only one run may be active at a time.
+# queue: max keeps every waiting run; the default cancels all but the newest.
+concurrency:
+  group: acceptance-tests
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   acceptance:
     name: Acceptance Tests
