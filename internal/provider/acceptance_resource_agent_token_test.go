@@ -115,13 +115,12 @@ func TestAccAgentTokenResource_grants(t *testing.T) {
 					resource.TestCheckResourceAttr("dagsterplus_agent_token.test", "all_branch_deployments", "true"),
 				),
 			},
-			// Import: token/name are not recoverable and the grant name sets are
-			// not repopulated on import (only organization/all_branch are read back).
+			// Import: grants are read back; the token value is not recoverable.
 			{
 				ResourceName:            "dagsterplus_agent_token.test",
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"token", "name", "deployment_grants"},
+				ImportStateVerifyIgnore: []string{"token"},
 			},
 		},
 	})

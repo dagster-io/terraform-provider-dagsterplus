@@ -46,6 +46,49 @@ func TestAccServiceUserResource_basic(t *testing.T) {
 	})
 }
 
+// TestAccServiceUserResource_importGrants verifies that inline grants are read
+// back on import.
+func TestAccServiceUserResource_importGrants(t *testing.T) {
+	rName := "acc-tf-" + acctest.RandStringFromCharSet(10, acctest.CharSetAlpha)
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckServiceUserDestroyed(rName),
+		Steps: []resource.TestStep{
+			{
+				Config: providerConfig() + fmt.Sprintf(`
+resource "dagsterplus_service_user" "test" {
+  name        = %[1]q
+  description = "import grants"
+
+  organization_grant {
+    grant = "ADMIN"
+  }
+  all_branch_deployments_grant {
+    grant = "EDITOR"
+  }
+  deployment_grant {
+    deployment = %[2]q
+    grant      = "LAUNCHER"
+  }
+  branch_deployments_grant {
+    parent_deployment = %[2]q
+    grant             = "EDITOR"
+  }
+}
+`, rName, testAccDeployment()),
+				Check: resource.TestCheckResourceAttr("dagsterplus_service_user.test", "deployment_grant.#", "1"),
+			},
+			{
+				ResourceName:      "dagsterplus_service_user.test",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
 func testAccServiceUserConfig(name, description string) string {
 	return fmt.Sprintf(`
 resource "dagsterplus_service_user" "test" {

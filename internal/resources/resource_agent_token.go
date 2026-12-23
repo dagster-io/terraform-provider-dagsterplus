@@ -355,24 +355,45 @@ func (r *agentTokenResource) Delete(ctx context.Context, req resource.DeleteRequ
 }
 
 func (r *agentTokenResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	// Token value is irrecoverable after creation.
+	tok, err := r.client.GetAgentToken(ctx, req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Error importing agent token", err.Error())
+		return
+	}
+	depGrants, err := r.client.ListAgentTokenDeploymentGrants(ctx, tok.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading deployment grants", err.Error())
+		return
+	}
+
+	_, orgErr := r.client.GetAgentTokenGrant(ctx, tok.ID, "organization", 0)
+	_, allBranchErr := r.client.GetAgentTokenGrant(ctx, tok.ID, "all_branch_deployments", 0)
+
 	state := agentTokenResourceModel{
-		ID:                   types.StringValue(req.ID),
-		Name:                 types.StringValue(""),
+		ID:   types.StringValue(tok.ID),
+		Name: types.StringValue(tok.Name),
+		// Token value is irrecoverable after creation.
 		Token:                types.StringValue(""),
-		Organization:         types.BoolValue(true),
-		AllBranchDeployments: types.BoolValue(false),
+		Organization:         types.BoolValue(grantExists(orgErr, &resp.Diagnostics)),
+		AllBranchDeployments: types.BoolValue(grantExists(allBranchErr, &resp.Diagnostics)),
 		DeploymentGrants:     types.SetNull(types.StringType),
 	}
 
-	if tok, err := r.client.GetAgentToken(ctx, req.ID); err == nil {
-		state.Name = types.StringValue(tok.Name)
+	imported := make([]importedGrant, len(depGrants))
+	for i, g := range depGrants {
+		imported[i] = importedGrant{DeploymentID: g.DeploymentID}
 	}
-	if _, err := r.client.GetAgentTokenGrant(ctx, req.ID, "organization", 0); err != nil {
-		state.Organization = types.BoolValue(false)
+	var names []attr.Value
+	for _, g := range resolveImportedGrants(ctx, r.client, imported, &resp.Diagnostics) {
+		names = append(names, types.StringValue(g.Deployment))
 	}
-	if _, err := r.client.GetAgentTokenGrant(ctx, req.ID, "all_branch_deployments", 0); err == nil {
-		state.AllBranchDeployments = types.BoolValue(true)
+	if len(names) > 0 {
+		set, diags := types.SetValue(types.StringType, names)
+		resp.Diagnostics.Append(diags...)
+		state.DeploymentGrants = set
+	}
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)

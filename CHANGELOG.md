@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - `dagsterplus_secret`: import accepts `<deployment>/<secret_id>` for secrets outside the default deployment. The existing `<secret_id>` format still works. ([#24](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/24))
 - `dagsterplus_secret` data source: new optional `deployment` attribute to look up a secret in a specific deployment. ([#24](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/24))
 
+### Changed
+- `dagsterplus_user`, `dagsterplus_service_user`, `dagsterplus_agent_token`: `terraform import` now reads the existing grants into state, as `dagsterplus_team` already does. Previously the first plan after import showed existing grants as additions, and grants missing from config were never reported. Resources already in state are unaffected. **When importing:** grants that exist in Dagster+ but are not declared in config now show as removals in the plan, and applying removes them. If you manage grants with the standalone grant resources (e.g. `dagsterplus_user_deployment_grant`), add `lifecycle { ignore_changes = [...] }` for the grant attributes on the imported resource; see the import section of each resource's docs. `deployment_grant` and `branch_deployments_grant` blocks are imported in alphabetical order of deployment name. Location grants cannot be held in these blocks and are reported as a warning. ([#61](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/61))
+- `dagsterplus_agent_token`: importing a token ID that does not exist, or whose grants cannot be read, now fails with an error naming the cause. ([#61](https://github.com/dagster-io/terraform-provider-dagsterplus/issues/61))
+
 ## [0.1.13] - 2026-12-02
 
 ### Fixed

@@ -67,4 +67,11 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 # cannot be recovered after import. The `token` attribute will be empty after
 # import — plan accordingly (e.g. use ignore_changes or recreate the token).
 terraform import dagsterplus_agent_token.example <token_id>
+
+# Existing grants are imported too, so declare them in config; grants missing
+# from config are planned for removal. If you manage grants with
+# dagsterplus_agent_token_deployment_grant instead, keep them out of the plan with:
+#   lifecycle {
+#     ignore_changes = [deployment_grants]
+#   }
 ```
