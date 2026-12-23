@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 )
 
 func TestAccSecretResource_basic(t *testing.T) {
@@ -138,6 +139,82 @@ func testAccCheckSecretExistsIn(deployment, name string, want bool) resource.Tes
 
 func testAccCheckSecretDestroyedIn(deployment, name string) resource.TestCheckFunc {
 	return testAccCheckSecretExistsIn(deployment, name, false)
+}
+
+// TestAccSecretResource_writeOnly moves a secret from secret_value to
+// secret_value_wo, and verifies that the value stays out of state and only
+// changes with secret_value_wo_version.
+func TestAccSecretResource_writeOnly(t *testing.T) {
+	rName := "ACC_TF_" + strings.ToUpper(acctest.RandStringFromCharSet(10, acctest.CharSetAlpha))
+	config := func(value string, version int, local bool) string {
+		return providerConfig() + fmt.Sprintf(`
+resource "dagsterplus_secret" "test" {
+  secret_name             = %q
+  secret_value_wo         = %q
+  secret_value_wo_version = %d
+  full_deployment_scope   = true
+  local_deployment_scope  = %t
+}
+`, rName, value, version, local)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck: func() { testAccPreCheck(t) },
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_11_0),
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSecretDestroyed(rName),
+		Steps: []resource.TestStep{
+			{
+				Config: providerConfig() + testAccSecretConfig(rName, "wo-value-0"),
+				Check:  resource.TestCheckResourceAttr("dagsterplus_secret.test", "secret_value", "wo-value-0"),
+			},
+			// Move to the write-only attribute.
+			{
+				Config: config("wo-value-1", 1, false),
+				Check:  testAccCheckSecretWriteOnly(rName, "wo-value-1"),
+			},
+			// A new value without a new version is not sent, even when another
+			// attribute is updated.
+			{
+				Config: config("wo-value-2", 1, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					testAccCheckSecretWriteOnly(rName, "wo-value-1"),
+					resource.TestCheckResourceAttr("dagsterplus_secret.test", "local_deployment_scope", "true"),
+				),
+			},
+			{
+				Config: config("wo-value-2", 2, true),
+				Check:  testAccCheckSecretWriteOnly(rName, "wo-value-2"),
+			},
+		},
+	})
+}
+
+// testAccCheckSecretWriteOnly verifies the value held by Dagster+, and that no
+// secret value is present in state.
+func testAccCheckSecretWriteOnly(name, want string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		for k, v := range s.RootModule().Resources["dagsterplus_secret.test"].Primary.Attributes {
+			if strings.Contains(v, "wo-value") {
+				return fmt.Errorf("secret value found in state attribute %q", k)
+			}
+		}
+		c := client.New(
+			os.Getenv("DAGSTER_CLOUD_ORGANIZATION"),
+			os.Getenv("DAGSTER_CLOUD_API_TOKEN"),
+			"",
+		)
+		secret, err := c.GetSecretByName(context.Background(), "", name)
+		if err != nil {
+			return err
+		}
+		if secret.SecretValue != want {
+			return fmt.Errorf("secret value = %q, want %q", secret.SecretValue, want)
+		}
+		return nil
+	}
 }
 
 // TestAccSecretResource_disappears verifies Terraform detects drift when the secret is

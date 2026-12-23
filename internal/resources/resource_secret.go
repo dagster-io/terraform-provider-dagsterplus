@@ -7,14 +7,17 @@ import (
 	"strings"
 
 	"github.com/dagster-io/terraform-provider-dagsterplus/internal/client"
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -34,6 +37,8 @@ type SecretResourceModel struct {
 	Deployment                    types.String `tfsdk:"deployment"`
 	SecretName                    types.String `tfsdk:"secret_name"`
 	SecretValue                   types.String `tfsdk:"secret_value"`
+	SecretValueWO                 types.String `tfsdk:"secret_value_wo"`
+	SecretValueWOVersion          types.Int64  `tfsdk:"secret_value_wo_version"`
 	FullDeploymentScope           types.Bool   `tfsdk:"full_deployment_scope"`
 	AllBranchDeploymentsScope     types.Bool   `tfsdk:"all_branch_deployments_scope"`
 	SpecificBranchDeploymentScope types.String `tfsdk:"specific_branch_deployment_scope"`
@@ -74,9 +79,28 @@ func (r *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Required:    true,
 			},
 			"secret_value": schema.StringAttribute{
-				Description: "The value of the secret.",
-				Required:    true,
-				Sensitive:   true,
+				Description: "The value of the secret. It is stored in Terraform state; use `secret_value_wo` to avoid that. " +
+					"Exactly one of `secret_value` or `secret_value_wo` must be set.",
+				Optional:  true,
+				Sensitive: true,
+				Validators: []validator.String{
+					stringvalidator.ExactlyOneOf(path.MatchRoot("secret_value_wo")),
+				},
+			},
+			"secret_value_wo": schema.StringAttribute{
+				Description: "The value of the secret, as a write-only argument that is never stored in Terraform plan or state. " +
+					"Requires Terraform 1.11 or later. Terraform cannot detect changes to it, so change " +
+					"`secret_value_wo_version` to send a new value. Exactly one of `secret_value` or `secret_value_wo` must be set.",
+				Optional:  true,
+				Sensitive: true,
+				WriteOnly: true,
+			},
+			"secret_value_wo_version": schema.Int64Attribute{
+				Description: "A version number for `secret_value_wo`. Change it to update the secret with the current `secret_value_wo`.",
+				Optional:    true,
+				Validators: []validator.Int64{
+					int64validator.AlsoRequires(path.MatchRoot("secret_value_wo")),
+				},
 			},
 			"full_deployment_scope": schema.BoolAttribute{
 				Description: "Whether the secret is available to the full deployment.",
@@ -136,7 +160,15 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	s, err := r.client.CreateSecret(ctx, plan.Deployment.ValueString(), secretFromModel(ctx, plan))
+	secret := secretFromModel(ctx, plan)
+	if plan.SecretValue.IsNull() {
+		secret.SecretValue = writeOnlySecretValue(ctx, req.Config, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
+	s, err := r.client.CreateSecret(ctx, plan.Deployment.ValueString(), secret)
 	if err != nil {
 		resp.Diagnostics.AddError("Error creating secret", err.Error())
 		return
@@ -147,7 +179,7 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	state.Deployment = plan.Deployment
+	state.keepLocalFields(plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -173,7 +205,7 @@ func (r *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	newState.Deployment = state.Deployment
+	newState.keepLocalFields(state)
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
@@ -191,6 +223,25 @@ func (r *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 
 	secret := secretFromModel(ctx, plan)
 	secret.ID = state.ID.ValueString()
+	if plan.SecretValue.IsNull() {
+		if state.SecretValue.IsNull() && plan.SecretValueWOVersion.Equal(state.SecretValueWOVersion) {
+			// Only other attributes changed. The API needs a value on every
+			// update, so send back the current one: the configured write-only
+			// value may differ (e.g. an ephemeral random password) and must only
+			// be applied when its version changes.
+			current, err := r.client.GetSecretByID(ctx, state.Deployment.ValueString(), secret.ID)
+			if err != nil {
+				resp.Diagnostics.AddError("Error reading current secret value", err.Error())
+				return
+			}
+			secret.SecretValue = current.SecretValue
+		} else {
+			secret.SecretValue = writeOnlySecretValue(ctx, req.Config, &resp.Diagnostics)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+		}
+	}
 
 	s, err := r.client.UpdateSecret(ctx, state.Deployment.ValueString(), secret)
 	if err != nil {
@@ -203,7 +254,7 @@ func (r *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	newState.Deployment = state.Deployment
+	newState.keepLocalFields(plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
@@ -222,6 +273,32 @@ func (r *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
+// keepLocalFields copies the fields the API does not return from src (the plan
+// or prior state). It also drops the secret value returned by the API when src
+// has none, which means the secret uses secret_value_wo.
+func (m *SecretResourceModel) keepLocalFields(src SecretResourceModel) {
+	m.Deployment = src.Deployment
+	m.SecretValueWOVersion = src.SecretValueWOVersion
+	if src.SecretValue.IsNull() {
+		m.SecretValue = types.StringNull()
+	}
+}
+
+// writeOnlySecretValue reads secret_value_wo, which is only available in config.
+func writeOnlySecretValue(ctx context.Context, config tfsdk.Config, diags *diag.Diagnostics) string {
+	var value types.String
+	diags.Append(config.GetAttribute(ctx, path.Root("secret_value_wo"), &value)...)
+	if !diags.HasError() && value.IsNull() {
+		diags.AddAttributeError(path.Root("secret_value_wo"), "Missing secret value",
+			"secret_value_wo is null. Set exactly one of secret_value or secret_value_wo.")
+	}
+	return value.ValueString()
+}
+
+// ImportState writes secret_value to state, because it cannot know whether the
+// config uses secret_value or secret_value_wo. With secret_value_wo, the next
+// apply removes it.
+//
 // ImportState accepts either "<secret_id>" (secret in the provider's default
 // deployment) or "<deployment>/<secret_id>".
 func (r *secretResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
