@@ -76,7 +76,7 @@ func (f *secretFixture) state(value, valueWO types.String, version types.Int64) 
 func (f *secretFixture) planAndConfig(value, valueWO types.String, version types.Int64) (tfsdk.Plan, tfsdk.Config) {
 	plan := f.state(value, types.StringNull(), version)
 	config := f.state(value, valueWO, version)
-	return tfsdk.Plan{Schema: plan.Schema, Raw: plan.Raw}, tfsdk.Config{Schema: config.Schema, Raw: config.Raw}
+	return tfsdk.Plan(plan), tfsdk.Config(config)
 }
 
 func (f *secretFixture) checkState(s tfsdk.State, want types.String) {
