@@ -466,14 +466,56 @@ func (r *serviceUserResource) ImportState(ctx context.Context, req resource.Impo
 		return
 	}
 
-	// Inline grant blocks are not auto-populated on import. Add them to your
-	// config to bring the corresponding API grants under management — the next
-	// Read will then refresh those blocks from state.
 	state := serviceUserResourceModel{
 		ID:          types.StringValue(u.ID),
 		Name:        types.StringValue(u.Name),
 		Description: types.StringValue(u.Description),
 	}
 
+	r.importGrants(ctx, &state, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// importGrants populates the inline grant blocks from the API.
+func (r *serviceUserResource) importGrants(ctx context.Context, state *serviceUserResourceModel, diags *diag.Diagnostics) {
+	id := state.ID.ValueString()
+
+	depGrants, err := r.client.ListServiceUserDeploymentGrants(ctx, id)
+	if err != nil {
+		diags.AddError("Error reading deployment grants", err.Error())
+		return
+	}
+	branchGrants, err := r.client.ListServiceUserBranchDeploymentsGrants(ctx, id)
+	if err != nil {
+		diags.AddError("Error reading branch deployments grants", err.Error())
+		return
+	}
+
+	toImported := func(grants []client.ServiceUserGrant) []importedGrant {
+		result := make([]importedGrant, len(grants))
+		for i, g := range grants {
+			result[i] = importedGrant{
+				DeploymentID:   g.DeploymentID,
+				Grant:          g.Grant,
+				CustomRoleID:   g.CustomRoleID,
+				LocationGrants: g.LocationGrants,
+			}
+		}
+		return result
+	}
+	state.DeploymentGrant = toDeploymentGrantModels(
+		resolveImportedGrants(ctx, r.client, toImported(depGrants), diags), "dagsterplus_service_user_deployment_grant", diags)
+	state.BranchDeploymentsGrant = toBranchDeploymentsGrantModels(
+		resolveImportedGrants(ctx, r.client, toImported(branchGrants), diags))
+
+	if g, err := r.client.GetServiceUserGrant(ctx, id, "organization", 0); grantExists(err, diags) {
+		state.OrganizationGrant = []orgGrantModel{serviceUserGrantToOrgModel(g)}
+	}
+	if g, err := r.client.GetServiceUserGrant(ctx, id, "all_branch_deployments", 0); grantExists(err, diags) {
+		state.AllBranchDeploymentsGrant = []orgGrantModel{serviceUserGrantToOrgModel(g)}
+	}
 }
